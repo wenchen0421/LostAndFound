@@ -185,27 +185,40 @@ elif menu == "🔍 失主查找":
                         THRESHOLD = 0.25
                         found = False
 
-                        for score, item in results:
-                            if score > THRESHOLD:
-                                found = True
-                                st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
-                                col1, col2 = st.columns([1, 3])
-                                with col1:
-                                    st.image(item["image_url"], caption="匹配物品")
-                                with col2:
-                                    st.write(f"**描述：** {item['desc_text'] if item['desc_text'] else '无'}")
-                                    with st.expander("🛡️ 申请认领（需通过盲审）"):
-                                        secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
-                                        if st.button("提交申请", key=f"btn_{item['id']}"):
-                                            if secret:
-                                                supabase.table("claims").insert({
-                                                    "id": str(uuid.uuid4())[:8],
-                                                    "item_id": item["id"],
-                                                    "hidden_feature": secret,
-                                                    "status": 0
-                                                }).execute()
-                                                st.success("✅ 已提交！请等待拾物者审核。")
-                                st.markdown("---")
+                        # 获取第一名的分数作为基准
+                        top_score = results[0][0] if len(results) > 0 else 0
+
+                        # 使用 enumerate 获取排名 idx
+                        for idx, (score, item) in enumerate(results):
+                            # 如果分数低于绝对阈值，因为已经排过序，后面的不用看了，直接结束
+                            if score < THRESHOLD:
+                                break
+
+                            # 动态过滤：如果排第2及以后，且分数只有第一名分数的 80% 以下，判定为干扰项，跳过
+                            if idx > 0 and (score / top_score) < 0.8:
+                                continue
+
+                            found = True
+                            st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
+
+                            # 注意：从下面这一行开始，对齐到 st.success 的位置！
+                            col1, col2 = st.columns([1, 3])
+                            with col1:
+                                st.image(item["image_url"], caption="匹配物品")
+                            with col2:
+                                st.write(f"**描述：** {item['desc_text'] if item['desc_text'] else '无'}")
+                                with st.expander("🛡️ 申请认领（需通过盲审）"):
+                                    secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
+                                    if st.button("提交申请", key=f"btn_{item['id']}"):
+                                        if secret:
+                                            supabase.table("claims").insert({
+                                                "id": str(uuid.uuid4())[:8],
+                                                "item_id": item["id"],
+                                                "hidden_feature": secret,
+                                                "status": 0
+                                            }).execute()
+                                            st.success("✅ 已提交！请等待拾物者审核。")
+                            st.markdown("---")
                         if not found:
                             st.error("❌ 暂未找到匹配物品。")
                 except Exception as e:
