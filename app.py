@@ -35,18 +35,21 @@ model, processor = load_model()
 loading_text.empty()
 
 
-# ================= 3. 特征提取函数（终极兼容版） =================
+# ================= 3. 特征提取函数（终极精简版） =================
 def get_image_features(image):
     inputs = processor(images=image, return_tensors="pt")
     with torch.no_grad():
         outputs = model.get_image_features(**inputs)
-        # 兼容各种版本的返回值
+        # 无论是新版还是老版，强行提取出 Tensor
         if hasattr(outputs, 'image_embeds'):
             features = outputs.image_embeds
         elif isinstance(outputs, torch.Tensor):
             features = outputs
+        elif hasattr(outputs, 'pooler_output'):
+            features = outputs.pooler_output
         else:
-            features = model.visual_projection(outputs.pooler_output)
+            features = outputs
+
         features = F.normalize(features, p=2, dim=-1)
     return features
 
@@ -55,13 +58,16 @@ def get_text_features(text):
     inputs = processor(text=[text], return_tensors="pt", padding=True)
     with torch.no_grad():
         outputs = model.get_text_features(**inputs)
-        # 兼容各种版本的返回值
+        # 强行提取出 Tensor
         if hasattr(outputs, 'text_embeds'):
             features = outputs.text_embeds
         elif isinstance(outputs, torch.Tensor):
             features = outputs
+        elif hasattr(outputs, 'pooler_output'):
+            features = outputs.pooler_output
         else:
-            features = model.text_projection(outputs.pooler_output)
+            features = outputs
+
         features = F.normalize(features, p=2, dim=-1)
     return features
 
