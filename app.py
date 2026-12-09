@@ -122,13 +122,33 @@ if menu == "📸 拾物者发布":
                     except Exception as e:
                         st.error(f"发布失败：{str(e)}")
 
-# ---------------- 模块二：失主查找 ----------------
+# ---------------- 模块二：失主查找（新增图搜图） ----------------
 elif menu == "🔍 失主查找":
     st.header("🔍 寻找丢失的物品")
-    search_text = st.text_input("请描述您丢失的物品", "白色水杯")
+
+    # 新增：让用户选择搜索模式
+    search_mode = st.radio("请选择您的搜索方式：", ["✍️ 输入文字描述（文搜图）", "🖼️ 上传物品照片（图搜图）"])
+
+    query_feature = None
+    search_text = ""
+
+    # 模式一：文字搜索
+    if search_mode == "✍️ 输入文字描述（文搜图）":
+        search_text = st.text_input("请描述您丢失的物品", "白色雨伞")
+        if search_text:
+            # 加分项：Prompt 优化
+            query_feature = get_text_features(f"一张关于{search_text}的照片")
+
+    # 模式二：以图搜图
+    else:
+        search_img = st.file_uploader("上传您丢失物品的照片（支持网图截图）", type=["jpg", "jpeg", "png"])
+        if search_img:
+            img_for_search = Image.open(search_img).convert("RGB")
+            st.image(img_for_search, caption="您上传的查询图片", width=200)
+            query_feature = get_image_features(img_for_search)
 
     if st.button("开始智能匹配"):
-        if search_text:
+        if query_feature is not None:
             with st.spinner("正在从云端数据库检索..."):
                 try:
                     response = supabase.table("items").select("*").eq("status", 0).execute()
@@ -137,16 +157,13 @@ elif menu == "🔍 失主查找":
                     if not items:
                         st.warning("⚠️ 云端图库暂时为空。")
                     else:
-                        text_feature = get_text_features(f"一张关于{search_text}的照片")
-
                         results = []
                         for item in items:
-                            # 从数据库读取特征并转换回 Tensor
                             feature_list = json.loads(item["feature"])
-                            db_feat = torch.tensor(feature_list).unsqueeze(0)  # 变成 (1, 512)
+                            db_feat = torch.tensor(feature_list).unsqueeze(0)
 
                             # 计算相似度
-                            score = (text_feature @ db_feat.T).item()
+                            score = (query_feature @ db_feat.T).item()
                             results.append((score, item))
 
                         results.sort(key=lambda x: x[0], reverse=True)
@@ -180,6 +197,8 @@ elif menu == "🔍 失主查找":
                             st.error("❌ 暂未找到匹配物品。")
                 except Exception as e:
                     st.error(f"查询失败：{str(e)}")
+        else:
+            st.info("请先输入描述或上传图片。")
 
 # ---------------- 模块三：审核 ----------------
 elif menu == "🛡️ 拾物者审核中心":
