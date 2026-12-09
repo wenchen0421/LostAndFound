@@ -12,11 +12,9 @@ from supabase import create_client, Client
 from torchvision import transforms
 
 # ================= 1. 初始化云端连接 =================
-# ⚠️⚠️⚠️ 把这里替换成你自己的 Supabase 设置 ⚠️⚠️⚠️
 SUPABASE_URL = "https://omcsrdczmaktyxtvmkqe.supabase.co"
 SUPABASE_KEY = "sb_publishable_iLRIxg9B21jeiHl986DL5A_72E7eTy9"
 
-# 初始化 Supabase 客户端
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 # ================= 2. 基础设置与模型加载 =================
@@ -35,10 +33,7 @@ def load_model():
 model, processor = load_model()
 loading_text.empty()
 
-# ================= 3. 特征提取函数（加入中心裁剪优化） =================
-from torchvision import transforms
-
-# 定义预处理：先缩小，再从中心切出一个 224x224 的正方形（切掉四周杂乱的背景）
+# ================= 3. 特征提取函数 =================
 image_preprocess = transforms.Compose([
     transforms.Resize(256),
     transforms.CenterCrop(224)
@@ -46,23 +41,12 @@ image_preprocess = transforms.Compose([
 
 
 def get_image_features(image):
-    # 1. 关键优化：把图片强制裁掉边缘背景！
     image = image_preprocess(image)
-
-    # 2. 正常提取特征
     inputs = processor(images=image, return_tensors="pt")
     with torch.no_grad():
         outputs = model.get_image_features(**inputs)
-        # 兼容提取
-        if hasattr(outputs, 'image_embeds'):
-            features = outputs.image_embeds
-        elif isinstance(outputs, torch.Tensor):
-            features = outputs
-        elif hasattr(outputs, 'pooler_output'):
-            features = outputs.pooler_output
-        else:
-            features = outputs
-
+        features = outputs.image_embeds if hasattr(outputs, 'image_embeds') else (
+            outputs if isinstance(outputs, torch.Tensor) else outputs.pooler_output)
         features = F.normalize(features, p=2, dim=-1)
     return features
 
@@ -71,29 +55,40 @@ def get_text_features(text):
     inputs = processor(text=[text], return_tensors="pt", padding=True)
     with torch.no_grad():
         outputs = model.get_text_features(**inputs)
-        # 强行提取出 Tensor
-        if hasattr(outputs, 'text_embeds'):
-            features = outputs.text_embeds
-        elif isinstance(outputs, torch.Tensor):
-            features = outputs
-        elif hasattr(outputs, 'pooler_output'):
-            features = outputs.pooler_output
-        else:
-            features = outputs
-
+        features = outputs.text_embeds if hasattr(outputs, 'text_embeds') else (
+            outputs if isinstance(outputs, torch.Tensor) else outputs.pooler_output)
         features = F.normalize(features, p=2, dim=-1)
     return features
 
 
-# ================= 4. 页面与业务逻辑 =================
+# ================= 4. 模拟用户登录系统 =================
+st.sidebar.header("👤 用户身份识别")
+if 'current_user' not in st.session_state:
+    st.session_state['current_user'] = ""
+
+user_input = st.sidebar.text_input("请输入你的名字/学号：", value=st.session_state['current_user'])
+
+if st.sidebar.button("确认身份"):
+    if user_input.strip():
+        st.session_state['current_user'] = user_input.strip()
+        st.sidebar.success(f"✅ 当前用户: {st.session_state['current_user']}")
+        st.rerun()
+    else:
+        st.sidebar.error("名字不能为空！")
+
+if not st.session_state['current_user']:
+    st.warning("⚠️ 请先在左侧输入你的名字或学号，点击【确认身份】后使用系统。")
+    st.stop()  # 未登录，停止渲染后续内容
+
+st.sidebar.markdown("---")
+menu = st.sidebar.radio("请选择功能模块：", ["📸 拾物者发布", "🔍 失主查找", "🛡️ 拾物者审核中心"])
+
 st.title("🎒 校园智能失物招领平台")
 st.markdown("---")
-menu = st.sidebar.radio("请选择功能模块：", ["📸 拾物者发布", "🔍 失主查找", "🛡️ 拾物者审核中心"])
 
 # ---------------- 模块一：发布 ----------------
 if menu == "📸 拾物者发布":
     st.header("📸 发布捡到的物品")
-    st.info("请上传物品图片。系统将自动提取特征并永久保存在云端数据库。")
 
     col1, col2 = st.columns(2)
     with col1:
@@ -107,30 +102,27 @@ if menu == "📸 拾物者发布":
 
         if st.button("确认发布"):
             if uploaded_img is not None:
-                with st.spinner("正在提取特征并上传至云端..."):
+                with st.spinner("正在上传至云端..."):
                     try:
-                        # 1. 存图到云端图床
                         img_bytes = uploaded_img.getvalue()
                         img_filename = f"{uuid.uuid4().hex[:8]}.jpg"
                         supabase.storage.from_("images").upload(img_filename, img_bytes)
-                        # 获取图片公网URL
                         img_url = supabase.storage.from_("images").get_public_url(img_filename)
 
-                        # 2. 提取特征
                         img_feature = get_image_features(img)
-                        feat_list = img_feature.tolist()[0]
 
-                        # 3. 写入云数据库
+                        # 核心：写入发布者ID
                         supabase.table("items").insert({
                             "id": str(uuid.uuid4())[:8],
                             "image_url": img_url,
                             "desc_text": text_desc,
                             "contact": contact,
-                            "feature": json.dumps(feat_list),
+                            "feature": json.dumps(img_feature.tolist()[0]),
+                            "publisher_id": st.session_state['current_user'],  # 绑定发布者
                             "status": 0
                         }).execute()
 
-                        st.success("🎉 发布成功！数据已永久保存至云端。")
+                        st.success("🎉 发布成功！已绑定您的身份。")
                         st.balloons()
                     except Exception as e:
                         st.error(f"发布失败：{str(e)}")
@@ -138,112 +130,112 @@ if menu == "📸 拾物者发布":
 # ---------------- 模块二：失主查找 ----------------
 elif menu == "🔍 失主查找":
     st.header("🔍 寻找丢失的物品")
+    st.info(f"当前为您（{st.session_state['current_user']}）查找失物。您自己发布的物品不会出现在这里。")
 
-    search_mode = st.radio("请选择您的搜索方式：", ["✍️ 输入文字描述（文搜图）", "🖼️ 上传物品照片（图搜图）"])
-
+    search_mode = st.radio("请选择搜索方式：", ["✍️ 输入文字描述", "🖼️ 上传物品照片"])
     query_feature = None
     search_text = ""
 
-    if search_mode == "✍️ 输入文字描述（文搜图）":
-        search_text = st.text_input("请描述您丢失的物品", "白色雨伞")
+    if search_mode == "✍️ 输入文字描述":
+        search_text = st.text_input("描述物品", "白色雨伞")
         if search_text:
             query_feature = get_text_features(f"一张关于{search_text}的照片")
     else:
-        search_img = st.file_uploader("上传您丢失物品的照片（支持网图截图）", type=["jpg", "jpeg", "png"])
+        search_img = st.file_uploader("上传照片", type=["jpg", "jpeg", "png"])
         if search_img:
-            img_for_search = Image.open(search_img).convert("RGB")
-            st.image(img_for_search, caption="您上传的查询图片", width=200)
-            query_feature = get_image_features(img_for_search)
+            query_feature = get_image_features(Image.open(search_img).convert("RGB"))
 
     if st.button("开始智能匹配"):
         if query_feature is not None:
-            with st.spinner("正在从云端数据库检索..."):
+            with st.spinner("正在检索..."):
                 try:
-                    response = supabase.table("items").select("*").eq("status", 0).execute()
+                    # 核心：不查自己发布的，只查别人发布的
+                    response = supabase.table("items").select("*").eq("status", 0).neq("publisher_id", st.session_state[
+                        'current_user']).execute()
                     items = response.data
 
                     if not items:
-                        st.warning("⚠️ 云端图库暂时为空。")
+                        st.warning("⚠️ 未找到其他人发布的物品。")
                         st.session_state["search_results"] = []
                     else:
                         results = []
                         for item in items:
-                            feature_list = json.loads(item["feature"])
-                            db_feat = torch.tensor(feature_list).unsqueeze(0)
+                            db_feat = torch.tensor(json.loads(item["feature"])).unsqueeze(0)
                             score = (query_feature @ db_feat.T).item()
                             results.append((score, item))
-
                         results.sort(key=lambda x: x[0], reverse=True)
-                        # 把结果存进缓存，防止后续点击按钮时页面刷新丢失
                         st.session_state["search_results"] = results
                 except Exception as e:
                     st.error(f"查询失败：{str(e)}")
-                    st.session_state["search_results"] = []
 
-    # ======== 下方负责展示（独立于搜索按钮，只要缓存里有数据就展示） ========
+    # 展示结果
     if "search_results" in st.session_state and st.session_state["search_results"]:
         results = st.session_state["search_results"]
         st.markdown("### 匹配结果")
-        THRESHOLD = 0.25
         found = False
         top_score = results[0][0] if len(results) > 0 else 0
 
         for idx, (score, item) in enumerate(results):
-            if score < THRESHOLD:
-                break
-            if idx > 0 and (score / top_score) < 0.8:
-                continue
+            if score < 0.25: break
+            if idx > 0 and (score / top_score) < 0.8: continue
 
             found = True
             st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
-
             col1, col2 = st.columns([1, 3])
             with col1:
                 st.image(item["image_url"], caption="匹配物品")
             with col2:
-                st.write(f"**描述：** {item['desc_text'] if item['desc_text'] else '无'}")
-                with st.expander("🛡️ 申请认领（需通过盲审）"):
-                    secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
+                st.write(f"**描述：** {item['desc_text']}")
+                with st.expander("🛡️ 申请认领"):
+                    secret = st.text_input("填写隐藏特征", key=f"sec_{item['id']}")
                     if st.button("提交申请", key=f"btn_{item['id']}"):
                         if secret:
                             msg_key = 'msg_' + str(item['id'])
                             try:
+                                # 核心：绑定申请人ID
                                 supabase.table("claims").insert({
                                     "id": str(uuid.uuid4())[:8],
                                     "item_id": item["id"],
                                     "hidden_feature": secret,
+                                    "claimant_id": st.session_state['current_user'],  # 绑定认领人
                                     "status": 0
                                 }).execute()
                                 st.session_state[msg_key] = "success"
                             except Exception as e:
-                                # 捕获错误并存入缓存
                                 st.session_state[msg_key] = str(e)
 
-                    # 展示缓存中的状态信息
                     msg_key = 'msg_' + str(item['id'])
                     if st.session_state.get(msg_key) == "success":
-                        st.success("✅ 已提交！请等待拾物者审核。")
+                        st.success("✅ 已提交！等待审核。")
                     elif st.session_state.get(msg_key):
-                        st.error("提交失败，错误信息: " + st.session_state[msg_key])
+                        st.error("提交失败: " + st.session_state[msg_key])
             st.markdown("---")
-
         if not found:
-            st.error("❌ 暂未找到匹配物品。")
+            st.error("❌ 未找到匹配物品。")
 
 # ---------------- 模块三：审核 ----------------
 elif menu == "🛡️ 拾物者审核中心":
     st.header("🛡️ 认领审核中心")
+    st.info(f"当前为您（{st.session_state['current_user']}）的审核面板。")
 
     try:
-        claims_res = supabase.table("claims").select("*").eq("status", 0).execute()
-        claims = claims_res.data
+        # 第一步：查“我”发布了什么
+        my_items_res = supabase.table("items").select("id").eq("publisher_id",
+                                                               st.session_state['current_user']).execute()
+        my_item_ids = [i["id"] for i in my_items_res.data]
 
-        if not claims:
-            st.write("暂无待审核的申请。")
+        if not my_item_ids:
+            st.write("您还没有发布过任何物品。")
         else:
-            for claim in claims:
-                item_res = supabase.table("items").select("*").eq("id", claim["item_id"]).execute()
-                if item_res.data:
+            # 第二步：查别人对我物品的申请
+            claims_res = supabase.table("claims").select("*").eq("status", 0).in_("item_id", my_item_ids).execute()
+            claims = claims_res.data
+
+            if not claims:
+                st.write("您的物品暂无待审核申请。")
+            else:
+                for claim in claims:
+                    item_res = supabase.table("items").select("*").eq("id", claim["item_id"]).execute()
                     item = item_res.data[0]
                     with st.container():
                         col1, col2 = st.columns([1, 3])
@@ -251,12 +243,13 @@ elif menu == "🛡️ 拾物者审核中心":
                             st.image(item["image_url"], caption="物品图片")
                         with col2:
                             st.write(f"**物品描述：** {item['desc_text']}")
+                            st.write(f"**认领人：** 👤 {claim.get('claimant_id', '未知')}")  # 显示是谁申请的
                             st.write(f"**失主证明：** 🔒 {claim['hidden_feature']}")
-                            if st.button("确认无误，同意认领", key=f"app_{claim['id']}"):
+                            if st.button("同意认领", key=f"app_{claim['id']}"):
                                 supabase.table("claims").update({"status": 1}).eq("id", claim["id"]).execute()
                                 supabase.table("items").update({"status": 1}).eq("id", item["id"]).execute()
-                                st.success("✅ 审核通过！物品已归还。")
+                                st.success("✅ 已归还！")
                                 st.rerun()
                         st.markdown("---")
     except Exception as e:
-        st.error(f"加载审核列表失败：{str(e)}")
+        st.error(f"加载失败：{str(e)}")
