@@ -9,6 +9,7 @@ from transformers import ChineseCLIPProcessor, ChineseCLIPModel
 import uuid
 import json
 from supabase import create_client, Client
+from torchvision import transforms
 
 # ================= 1. 初始化云端连接 =================
 # ⚠️⚠️⚠️ 把这里替换成你自己的 Supabase 设置 ⚠️⚠️⚠️
@@ -34,13 +35,25 @@ def load_model():
 model, processor = load_model()
 loading_text.empty()
 
+# ================= 3. 特征提取函数（加入中心裁剪优化） =================
+from torchvision import transforms
 
-# ================= 3. 特征提取函数（终极精简版） =================
+# 定义预处理：先缩小，再从中心切出一个 224x224 的正方形（切掉四周杂乱的背景）
+image_preprocess = transforms.Compose([
+    transforms.Resize(256),
+    transforms.CenterCrop(224)
+])
+
+
 def get_image_features(image):
+    # 1. 关键优化：把图片强制裁掉边缘背景！
+    image = image_preprocess(image)
+
+    # 2. 正常提取特征
     inputs = processor(images=image, return_tensors="pt")
     with torch.no_grad():
         outputs = model.get_image_features(**inputs)
-        # 无论是新版还是老版，强行提取出 Tensor
+        # 兼容提取
         if hasattr(outputs, 'image_embeds'):
             features = outputs.image_embeds
         elif isinstance(outputs, torch.Tensor):
