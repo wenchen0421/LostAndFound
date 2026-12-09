@@ -135,7 +135,7 @@ if menu == "📸 拾物者发布":
                     except Exception as e:
                         st.error(f"发布失败：{str(e)}")
 
-# ---------------- 模块二：失主查找（新增图搜图与报错拦截） ----------------
+# ---------------- 模块二：失主查找 ----------------
 elif menu == "🔍 失主查找":
     st.header("🔍 寻找丢失的物品")
 
@@ -179,7 +179,6 @@ elif menu == "🔍 失主查找":
                         THRESHOLD = 0.25
                         found = False
 
-                        # 获取第一名分数作为动态过滤基准
                         top_score = results[0][0] if len(results) > 0 else 0
 
                         for idx, (score, item) in enumerate(results):
@@ -200,6 +199,7 @@ elif menu == "🔍 失主查找":
                                     secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
                                     if st.button("提交申请", key=f"btn_{item['id']}"):
                                         if secret:
+                                            msg_key = 'msg_' + str(item['id'])
                                             try:
                                                 supabase.table("claims").insert({
                                                     "id": str(uuid.uuid4())[:8],
@@ -207,9 +207,16 @@ elif menu == "🔍 失主查找":
                                                     "hidden_feature": secret,
                                                     "status": 0
                                                 }).execute()
-                                                st.success("✅ 已提交！请等待拾物者审核。")
+                                                st.session_state[msg_key] = "success"
                                             except Exception as e:
-                                                st.error(f"提交失败，错误信息: {str(e)}")
+                                                st.session_state[msg_key] = str(e)
+
+                                    msg_key = 'msg_' + str(item['id'])
+                                    if st.session_state.get(msg_key) == "success":
+                                        st.success("✅ 已提交！请等待拾物者审核。")
+                                    elif st.session_state.get(msg_key):
+                                        st.error("提交失败，错误信息: " + st.session_state[msg_key])
+
                             st.markdown("---")
 
                         if not found:
