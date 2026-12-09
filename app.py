@@ -164,65 +164,71 @@ elif menu == "🔍 失主查找":
 
                     if not items:
                         st.warning("⚠️ 云端图库暂时为空。")
+                        st.session_state["search_results"] = []
                     else:
                         results = []
                         for item in items:
                             feature_list = json.loads(item["feature"])
                             db_feat = torch.tensor(feature_list).unsqueeze(0)
-
                             score = (query_feature @ db_feat.T).item()
                             results.append((score, item))
 
                         results.sort(key=lambda x: x[0], reverse=True)
-
-                        st.markdown("### 匹配结果")
-                        THRESHOLD = 0.25
-                        found = False
-
-                        top_score = results[0][0] if len(results) > 0 else 0
-
-                        for idx, (score, item) in enumerate(results):
-                            if score < THRESHOLD:
-                                break
-                            if idx > 0 and (score / top_score) < 0.8:
-                                continue
-
-                            found = True
-                            st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
-
-                            col1, col2 = st.columns([1, 3])
-                            with col1:
-                                st.image(item["image_url"], caption="匹配物品")
-                            with col2:
-                                st.write(f"**描述：** {item['desc_text'] if item['desc_text'] else '无'}")
-                                with st.expander("🛡️ 申请认领（需通过盲审）"):
-                                    secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
-                                    if st.button("提交申请", key=f"btn_{item['id']}"):
-                                        if secret:
-                                            msg_key = 'msg_' + str(item['id'])
-                                            try:
-                                                supabase.table("claims").insert({
-                                                    "id": str(uuid.uuid4())[:8],
-                                                    "item_id": item["id"],
-                                                    "hidden_feature": secret,
-                                                    "status": 0
-                                                }).execute()
-                                                st.session_state[msg_key] = "success"
-                                            except Exception as e:
-                                                st.session_state[msg_key] = str(e)
-
-                                    msg_key = 'msg_' + str(item['id'])
-                                    if st.session_state.get(msg_key) == "success":
-                                        st.success("✅ 已提交！请等待拾物者审核。")
-                                    elif st.session_state.get(msg_key):
-                                        st.error("提交失败，错误信息: " + st.session_state[msg_key])
-
-                            st.markdown("---")
-
-                        if not found:
-                            st.error("❌ 暂未找到匹配物品。")
+                        # 把结果存进缓存，防止后续点击按钮时页面刷新丢失
+                        st.session_state["search_results"] = results
                 except Exception as e:
                     st.error(f"查询失败：{str(e)}")
+                    st.session_state["search_results"] = []
+
+    # ======== 下方负责展示（独立于搜索按钮，只要缓存里有数据就展示） ========
+    if "search_results" in st.session_state and st.session_state["search_results"]:
+        results = st.session_state["search_results"]
+        st.markdown("### 匹配结果")
+        THRESHOLD = 0.25
+        found = False
+        top_score = results[0][0] if len(results) > 0 else 0
+
+        for idx, (score, item) in enumerate(results):
+            if score < THRESHOLD:
+                break
+            if idx > 0 and (score / top_score) < 0.8:
+                continue
+
+            found = True
+            st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
+
+            col1, col2 = st.columns([1, 3])
+            with col1:
+                st.image(item["image_url"], caption="匹配物品")
+            with col2:
+                st.write(f"**描述：** {item['desc_text'] if item['desc_text'] else '无'}")
+                with st.expander("🛡️ 申请认领（需通过盲审）"):
+                    secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
+                    if st.button("提交申请", key=f"btn_{item['id']}"):
+                        if secret:
+                            msg_key = 'msg_' + str(item['id'])
+                            try:
+                                supabase.table("claims").insert({
+                                    "id": str(uuid.uuid4())[:8],
+                                    "item_id": item["id"],
+                                    "hidden_feature": secret,
+                                    "status": 0
+                                }).execute()
+                                st.session_state[msg_key] = "success"
+                            except Exception as e:
+                                # 捕获错误并存入缓存
+                                st.session_state[msg_key] = str(e)
+
+                    # 展示缓存中的状态信息
+                    msg_key = 'msg_' + str(item['id'])
+                    if st.session_state.get(msg_key) == "success":
+                        st.success("✅ 已提交！请等待拾物者审核。")
+                    elif st.session_state.get(msg_key):
+                        st.error("提交失败，错误信息: " + st.session_state[msg_key])
+            st.markdown("---")
+
+        if not found:
+            st.error("❌ 暂未找到匹配物品。")
 
 # ---------------- 模块三：审核 ----------------
 elif menu == "🛡️ 拾物者审核中心":
