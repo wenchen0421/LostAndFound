@@ -135,24 +135,19 @@ if menu == "📸 拾物者发布":
                     except Exception as e:
                         st.error(f"发布失败：{str(e)}")
 
-# ---------------- 模块二：失主查找（新增图搜图） ----------------
+# ---------------- 模块二：失主查找（新增图搜图与报错拦截） ----------------
 elif menu == "🔍 失主查找":
     st.header("🔍 寻找丢失的物品")
 
-    # 新增：让用户选择搜索模式
     search_mode = st.radio("请选择您的搜索方式：", ["✍️ 输入文字描述（文搜图）", "🖼️ 上传物品照片（图搜图）"])
 
     query_feature = None
     search_text = ""
 
-    # 模式一：文字搜索
     if search_mode == "✍️ 输入文字描述（文搜图）":
         search_text = st.text_input("请描述您丢失的物品", "白色雨伞")
         if search_text:
-            # 加分项：Prompt 优化
             query_feature = get_text_features(f"一张关于{search_text}的照片")
-
-    # 模式二：以图搜图
     else:
         search_img = st.file_uploader("上传您丢失物品的照片（支持网图截图）", type=["jpg", "jpeg", "png"])
         if search_img:
@@ -175,7 +170,6 @@ elif menu == "🔍 失主查找":
                             feature_list = json.loads(item["feature"])
                             db_feat = torch.tensor(feature_list).unsqueeze(0)
 
-                            # 计算相似度
                             score = (query_feature @ db_feat.T).item()
                             results.append((score, item))
 
@@ -185,23 +179,18 @@ elif menu == "🔍 失主查找":
                         THRESHOLD = 0.25
                         found = False
 
-                        # 获取第一名的分数作为基准
+                        # 获取第一名分数作为动态过滤基准
                         top_score = results[0][0] if len(results) > 0 else 0
 
-                        # 使用 enumerate 获取排名 idx
                         for idx, (score, item) in enumerate(results):
-                            # 如果分数低于绝对阈值，因为已经排过序，后面的不用看了，直接结束
                             if score < THRESHOLD:
                                 break
-
-                            # 动态过滤：如果排第2及以后，且分数只有第一名分数的 80% 以下，判定为干扰项，跳过
                             if idx > 0 and (score / top_score) < 0.8:
                                 continue
 
                             found = True
                             st.success(f"✅ 疑似您的物品！相似度：{score * 100:.1f}%")
 
-                            # 注意：从下面这一行开始，对齐到 st.success 的位置！
                             col1, col2 = st.columns([1, 3])
                             with col1:
                                 st.image(item["image_url"], caption="匹配物品")
@@ -211,20 +200,22 @@ elif menu == "🔍 失主查找":
                                     secret = st.text_input("填写物品隐藏特征", key=f"sec_{item['id']}")
                                     if st.button("提交申请", key=f"btn_{item['id']}"):
                                         if secret:
-                                            supabase.table("claims").insert({
-                                                "id": str(uuid.uuid4())[:8],
-                                                "item_id": item["id"],
-                                                "hidden_feature": secret,
-                                                "status": 0
-                                            }).execute()
-                                            st.success("✅ 已提交！请等待拾物者审核。")
+                                            try:
+                                                supabase.table("claims").insert({
+                                                    "id": str(uuid.uuid4())[:8],
+                                                    "item_id": item["id"],
+                                                    "hidden_feature": secret,
+                                                    "status": 0
+                                                }).execute()
+                                                st.success("✅ 已提交！请等待拾物者审核。")
+                                            except Exception as e:
+                                                st.error(f"提交失败，错误信息: {str(e)}")
                             st.markdown("---")
+
                         if not found:
                             st.error("❌ 暂未找到匹配物品。")
                 except Exception as e:
                     st.error(f"查询失败：{str(e)}")
-        else:
-            st.info("请先输入描述或上传图片。")
 
 # ---------------- 模块三：审核 ----------------
 elif menu == "🛡️ 拾物者审核中心":
